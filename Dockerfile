@@ -64,6 +64,7 @@ RUN apt-get update && \
         zlib1g-dev \
         libuv1 \
         wget \
+        xz-utils \
         git \
         ca-certificates && \
     apt-get autoremove -y && \
