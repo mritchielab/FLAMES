@@ -18,6 +18,9 @@ An updated FLAMES.Pipeline object.
 \description{
 This function resumes a FLAMES pipeline by running configured
 but unfinished steps.
+After every step (also when it fails) the pipeline is saved to
+\code{file.path(outdir, "pipeline.rds")}, including the software versions used
+(\code{metadata$provenance}). Reload it with \code{readRDS()} to inspect or resume.
 }
 \examples{
 pipeline <- example_pipeline("BulkPipeline")

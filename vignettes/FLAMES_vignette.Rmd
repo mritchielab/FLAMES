@@ -274,7 +274,7 @@ The table below lists the files a **single-cell** pipeline (`SingleCellPipeline`
 | | Oarfish (`oarfish_quantification: true`): `oarfish.count.mtx`, `oarfish.features.txt`, `oarfish.barcodes.txt` | Transcript-by-cell count matrix (Matrix Market) with row/column labels. |
 | | `experiment.rds` | Serialised `SingleCellExperiment` - the object returned by `experiment(pipeline)`. |
 
-When run through `sc_long_pipeline()`, the whole pipeline object is additionally saved as `pipeline.rds`, which can be reloaded and continued with `resume_FLAMES(readRDS(file.path(outdir, "pipeline.rds")))`.
+After every step, `run_FLAMES()` and `resume_FLAMES()` save the whole pipeline object as `pipeline.rds`, also when a step fails. It records the configuration, inputs and outputs, which steps ran and how long they took, any error with its traceback, and, in `metadata$provenance`, the FLAMES, R, package (`sessionInfo()`) and minimap2 / samtools / Oarfish versions used. It can be reloaded and continued with `resume_FLAMES(readRDS(file.path(outdir, "pipeline.rds")))`; `crew` controllers are not saved and need to be set again with `controllers()`.
 
 **Multi-sample** pipelines (`MultiSampleSCPipeline`) write per-sample files prefixed with the sample name - e.g. `<sample>_matched_reads.fastq.gz`, `<sample>_gene_count.mtx`, `<sample>_realign2transcript.bam`, `<sample>_transcript_count.csv.gz` - while shared reference outputs (`isoform_annotated.*`, `transcript_assembly.fa`) are written once, unprefixed.
 

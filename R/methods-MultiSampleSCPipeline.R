@@ -426,7 +426,6 @@ sc_long_multisample_pipeline <- function(annotation, fastqs, outdir, genome_fa,
     expect_cell_number = expect_cell_numbers
   )
   pipeline <- run_FLAMES(pipeline)
-  saveRDS(pipeline, file.path(outdir, "pipeline.rds"))
   message("Pipeline saved to ", file.path(outdir, "pipeline.rds"))
   if (length(pipeline@last_error) == 0) {
     return(experiment(pipeline))

@@ -637,7 +637,6 @@ sc_long_pipeline <- function(
     expect_cell_number = expect_cell_number
   )
   pipeline <- run_FLAMES(pipeline)
-  saveRDS(pipeline, file.path(outdir, "pipeline.rds"))
   message("Pipeline saved to ", file.path(outdir, "pipeline.rds"))
   if (length(pipeline@last_error) == 0) {
     return(experiment(pipeline))

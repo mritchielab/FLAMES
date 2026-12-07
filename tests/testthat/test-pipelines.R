@@ -103,6 +103,77 @@ test_that("resume_FLAMES messages and returns when nothing is left to do", {
   expect_s4_class(res, "FLAMES.Pipeline")
 })
 
+# -- pipeline.rds saving and provenance (run_step mocked)
+
+mock_run_step <- function(fail_at = NULL) {
+  function(pipeline, step, disable_controller = TRUE) {
+    if (identical(step, fail_at)) stop("mocked failure in ", step)
+    pipeline@completed_steps[step] <- TRUE
+    # like run_step(): clear the error once the failed step succeeds
+    if (identical(pipeline@last_error$step, step)) pipeline@last_error <- list()
+    pipeline
+  }
+}
+
+test_that("run_FLAMES saves pipeline.rds after a failed step, with error and provenance", {
+  skip_if_not_installed("crew")
+  ppl <- example_pipeline("BulkPipeline")
+  controllers(ppl) <- crew::crew_controller_local()
+  local_mocked_bindings(run_step = mock_run_step("read_realignment"))
+
+  expect_warning(res <- run_FLAMES(ppl), "mocked failure in read_realignment")
+  expect_equal(res@last_error$step, "read_realignment")
+  expect_false(res@completed_steps[["read_realignment"]])
+  expect_true(any(grepl("mocked failure", res@last_error$traceback, fixed = TRUE)))
+  expect_length(res@controllers, 1)
+
+  f <- file.path(ppl@outdir, "pipeline.rds")
+  expect_true(file.exists(f))
+  saved <- readRDS(f)
+  expect_equal(saved@completed_steps, res@completed_steps)
+  expect_equal(saved@last_error$step, "read_realignment")
+  expect_length(saved@controllers, 0)
+
+  prov <- saved@metadata$provenance
+  expect_length(prov, 1)
+  expect_equal(prov[[1]]$steps, names(which(ppl@steps)))
+  expect_true(all(c("minimap2", "samtools") %in% names(prov[[1]]$tools)))
+  expect_equal(
+    "oarfish" %in% names(prov[[1]]$tools),
+    isTRUE(ppl@config$pipeline_parameters$oarfish_quantification)
+  )
+  expect_s3_class(prov[[1]]$session_info, "sessionInfo")
+
+  # resuming appends a second provenance record and clears the error
+  local_mocked_bindings(run_step = mock_run_step())
+  res2 <- resume_FLAMES(saved)
+  expect_true(all(res2@completed_steps[res2@steps]))
+  expect_length(res2@last_error, 0)
+  saved2 <- readRDS(f)
+  expect_length(saved2@metadata$provenance, 2)
+  expect_equal(saved2@metadata$provenance[[2]]$steps[1], "read_realignment")
+})
+
+test_that("a step failing on an overwrite re-run stops the pipeline", {
+  ppl <- example_pipeline("BulkPipeline")
+  ppl@completed_steps[] <- TRUE
+  local_mocked_bindings(run_step = mock_run_step("isoform_identification"))
+  expect_warning(
+    expect_warning(res <- run_FLAMES(ppl, overwrite = TRUE), "Re-running"),
+    "mocked failure"
+  )
+  expect_false(res@completed_steps[["isoform_identification"]])
+  later <- setdiff(names(which(ppl@steps)), c("genome_alignment", "isoform_identification"))
+  # later steps were not run again, so they keep their old state
+  expect_equal(res@last_error$step, "isoform_identification")
+  expect_true(all(res@completed_steps[later]))
+})
+
+test_that("tool_version handles missing binaries", {
+  expect_true(is.na(FLAMES:::tool_version(NA_character_)$version))
+  expect_true(is.na(FLAMES:::tool_version("/nonexistent/samtools")$version))
+})
+
 # -- run_step dispatch: unknown step / base-class dummy stops
 
 test_that("run_step errors on an unknown step and on unimplemented bulk steps", {

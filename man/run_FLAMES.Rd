@@ -19,6 +19,9 @@ An updated FLAMES.Pipeline object.
 }
 \description{
 This function runs the FLAMES pipeline. It will run all steps in the pipeline.
+After every step (also when it fails) the pipeline is saved to
+\code{file.path(outdir, "pipeline.rds")}, including the software versions used
+(\code{metadata$provenance}). Reload it with \code{readRDS()} to inspect or resume.
 }
 \examples{
 pipeline <- example_pipeline("BulkPipeline")

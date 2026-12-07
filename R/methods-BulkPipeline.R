@@ -356,6 +356,9 @@ setMethod("run_step", "FLAMES.Pipeline", function(pipeline, step, disable_contro
 #' Execute a FLAMES pipeline
 #'
 #' @description This function runs the FLAMES pipeline. It will run all steps in the pipeline.
+#' After every step (also when it fails) the pipeline is saved to
+#' \code{file.path(outdir, "pipeline.rds")}, including the software versions used
+#' (\code{metadata$provenance}). Reload it with \code{readRDS()} to inspect or resume.
 #' @param pipeline A FLAMES.Pipeline object.
 #' @param overwrite (optional) If TRUE, the pipeline will be re-run even if some steps are already completed.
 #' @return An updated FLAMES.Pipeline object.
@@ -375,33 +378,16 @@ setMethod("run_FLAMES", "FLAMES.Pipeline", function(pipeline, overwrite = FALSE)
   if (!prerun_check(pipeline, overwrite)) {
     return(pipeline)
   }
-
-  for (step in names(which(pipeline@steps))) {
-    # S4 objects are immutable
-    # Need R6 for passing by reference
-    pipeline <- tryCatch(
-      run_step(pipeline, step, disable_controller = FALSE),
-      error = function(e) {
-        warning(sprintf("Error in step %s: %s, pipeline stopped.", step, e$message))
-        pipeline@last_error <- list(
-          step = step,
-          error = e,
-          traceback = capture.output(traceback())
-        )
-        return(pipeline)
-      }
-    )
-    if (!pipeline@completed_steps[step]) {
-      break
-    }
-  }
-  return(pipeline)
+  run_steps(pipeline, names(which(pipeline@steps)))
 })
 
 #' Resume a FLAMES pipeline
 #'
 #' @description This function resumes a FLAMES pipeline by running configured
 #' but unfinished steps.
+#' After every step (also when it fails) the pipeline is saved to
+#' \code{file.path(outdir, "pipeline.rds")}, including the software versions used
+#' (\code{metadata$provenance}). Reload it with \code{readRDS()} to inspect or resume.
 #' @param pipeline A FLAMES.Pipeline object.
 #' @return An updated FLAMES.Pipeline object.
 #' @seealso
@@ -423,28 +409,120 @@ setMethod("resume_FLAMES", "FLAMES.Pipeline", function(pipeline) {
   if (length(unfinished_steps) == 0) {
     message("All steps have already been completed.")
     return(pipeline)
-  } else {
-    message("Resuming pipeline from step: ", unfinished_steps[1])
-    for (step in unfinished_steps) {
-      pipeline <- tryCatch(
-        run_step(pipeline, step, disable_controller = FALSE),
-        error = function(e) {
-          warning(sprintf("Error in step %s: %s, pipeline stopped.", step, e$message))
-          pipeline@last_error <- list(
-            step = step,
-            error = e,
-            traceback = capture.output(traceback())
-          )
-          return(pipeline)
-        }
-      )
-      if (!pipeline@completed_steps[step]) {
-        break
-      }
-    }
-    return(pipeline)
   }
+  message("Resuming pipeline from step: ", unfinished_steps[1])
+  run_steps(pipeline, unfinished_steps)
 })
+
+# Run `steps` in order, stopping at the first failure. Errors are caught and
+# recorded in `pipeline@last_error`; the pipeline is saved to
+# `<outdir>/pipeline.rds` after every step (successful or not), so the file
+# always reflects the last finished step, even if R is killed later.
+run_steps <- function(pipeline, steps) {
+  pipeline <- record_provenance(pipeline, steps)
+  for (step in steps) {
+    # a step being (re-)run is incomplete until run_step() finishes it,
+    # otherwise a failed re-run (overwrite = TRUE) would not stop the loop
+    pipeline@completed_steps[step] <- FALSE
+    calls <- NULL
+    pipeline <- tryCatch(
+      withCallingHandlers(
+        run_step(pipeline, step, disable_controller = FALSE),
+        # capture the stack where the error was signalled;
+        # traceback() is not populated for errors caught by tryCatch
+        error = function(e) calls <<- drop_handler_frames(sys.calls())
+      ),
+      error = function(e) {
+        warning(sprintf("Error in step %s: %s, pipeline stopped.", step, conditionMessage(e)))
+        pipeline@last_error <- list(
+          step = step,
+          error = e,
+          traceback = format_calls(calls)
+        )
+        pipeline
+      }
+    )
+    save_pipeline(pipeline)
+    if (!pipeline@completed_steps[step]) {
+      break
+    }
+  }
+  pipeline
+}
+
+# Drop the calling-handler frames (`h(...)`, `.handleSimpleError(...)`)
+# from the end of sys.calls() taken inside an error handler
+drop_handler_frames <- function(calls) {
+  calls <- head(calls, -1L) # the handler itself
+  n <- length(calls)
+  if (n > 0 && identical(calls[[n]][[1]], as.name(".handleSimpleError"))) {
+    calls <- head(calls, -1L)
+  }
+  calls
+}
+
+# One line per call, innermost last (like traceback(), in reverse order)
+format_calls <- function(calls) {
+  vapply(calls, function(cl) deparse(cl, nlines = 1L), character(1))
+}
+
+# Save the pipeline (minus crew controllers, which do not survive
+# serialisation) to <outdir>/pipeline.rds. Never fails the pipeline.
+save_pipeline <- function(pipeline, file = file.path(pipeline@outdir, "pipeline.rds")) {
+  pipeline@controllers <- list()
+  tryCatch(
+    saveRDS(pipeline, file),
+    error = function(e) {
+      warning("Could not save the pipeline to ", file, ": ", conditionMessage(e))
+    }
+  )
+  invisible(file)
+}
+
+# Append a record of this run_FLAMES() / resume_FLAMES() call to
+# pipeline@metadata$provenance: what was run, when, and with which software.
+# A resumed pipeline gets one record per call, so mixed versions are visible.
+record_provenance <- function(pipeline, steps) {
+  tools <- c(minimap2 = unname(pipeline@minimap2), samtools = unname(pipeline@samtools))
+  if (isTRUE(pipeline@config$pipeline_parameters$oarfish_quantification)) {
+    tools["oarfish"] <- find_bin_no_download("oarfish")
+  }
+  record <- list(
+    time = Sys.time(),
+    steps = steps,
+    flames = flames_build_revision(),
+    R = R.version.string,
+    tools = lapply(tools, tool_version),
+    session_info = utils::sessionInfo()
+  )
+  pipeline@metadata$provenance <- c(pipeline@metadata$provenance, list(record))
+  pipeline
+}
+
+# Path of a binary as find_bin() would see it, without offering to download.
+find_bin_no_download <- function(command) {
+  path <- withr::with_path(
+    new = c(cache_dir(), system.file(package = "FLAMES", "bin")),
+    action = "suffix",
+    code = Sys.which(command)
+  )
+  if (nzchar(path)) unname(path) else NA_character_
+}
+
+# list(path, version): version is the first line of `<bin> --version`, or NA.
+tool_version <- function(bin) {
+  version <- NA_character_
+  if (length(bin) == 1 && !is.na(bin) && nzchar(bin)) {
+    out <- tryCatch(
+      suppressWarnings(system2(bin, "--version", stdout = TRUE, stderr = TRUE)),
+      error = function(e) character()
+    )
+    if (length(out) > 0 && is.null(attr(out, "status"))) {
+      version <- trimws(out[1])
+    }
+  }
+  list(path = unname(bin), version = version)
+}
 
 # Getters and setters
 
@@ -1074,7 +1152,6 @@ bulk_long_pipeline <- function(
     minimap2 = minimap2
   )
   pipeline <- run_FLAMES(pipeline)
-  saveRDS(pipeline, file.path(outdir, "pipeline.rds"))
   message("Pipeline saved to ", file.path(outdir, "pipeline.rds"))
   if (length(pipeline@last_error) == 0) {
     return(experiment(pipeline))
