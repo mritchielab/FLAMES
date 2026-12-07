@@ -80,6 +80,12 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v3
 
+      ## Bioc devel often lacks packages from its repo (failed builds)
+      ## bioc.r-universe.dev builds every Bioc package from its devel git branch;
+      - name: Add Bioc r-universe as fallback repo
+        run: |
+          echo 'options(repos = c(getOption("repos"), BiocUniverse = "https://bioc.r-universe.dev"))' >> ~/.Rprofile
+
       ## R is already included in the Bioconductor docker images
       - name: Setup R from r-lib
         if: runner.os != 'Linux'
@@ -330,6 +336,12 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v3
 
+      ## Bioc devel often lacks packages from its repo (failed builds)
+      ## bioc.r-universe.dev builds every Bioc package from its devel git branch;
+      - name: Add Bioc r-universe as fallback repo
+        run: |
+          echo 'options(repos = c(getOption("repos"), BiocUniverse = "https://bioc.r-universe.dev"))' >> ~/.Rprofile
+
       - name: Query dependencies
         run: |
           install.packages('remotes')
@@ -380,6 +392,8 @@ jobs:
       - name: Install dependencies pass 3
         run: |
           remotes::install_local(dependencies = TRUE, repos = BiocManager::repositories(), build_vignettes = FALSE, upgrade = TRUE, force = TRUE)
+          # install_local() only warns when the install fails; stop here instead of at a later, misleading step
+          if (!requireNamespace("FLAMES", quietly = TRUE)) stop("FLAMES failed to install, see the log above")
         shell: Rscript {0}
 
       - name: Install covr
