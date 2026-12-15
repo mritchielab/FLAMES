@@ -8,12 +8,67 @@ test_that("check_status_code passes on 0 and errors on a non-zero status", {
   )
 })
 
-test_that("gff2bed writes a BED file from a GTF", {
+read_junction_bed <- function(bed) {
+  utils::read.table(bed, sep = "\t", comment.char = "#",
+    col.names = c("chr", "start", "end", "name", "score", "strand"),
+    colClasses = c("character", "integer", "integer", "character", "integer", "character"))
+}
+
+test_that("gff2bed writes one BED6 line per unique intron from a GTF", {
   out <- file.path(withr::local_tempdir(), "out.bed")
   gff <- system.file("extdata", "rps24.gtf.gz", package = "FLAMES")
-  FLAMES:::gff2bed(gff, out)
-  expect_true(file.exists(out))
-  expect_gt(length(readLines(out)), 0)
+  expect_equal(FLAMES:::gff2bed(gff, out), 12)
+  expect_true(FLAMES:::is_flames_junction_bed(out))
+  bed <- read_junction_bed(out)
+  expect_equal(nrow(bed), 12)
+  expect_equal(nrow(unique(bed)), 12)
+  expect_true(all(bed$strand == "+"))
+  # same introns as `paftools.js gff2bed -j` (minimap2 2.31) on this GTF
+  expect_setequal(
+    paste(bed$start, bed$end),
+    c("59 1050", "325 1050", "491 1050", "762 1050", "1116 1207", "1417 2683",
+      "2794 2917", "2794 3352", "2794 4730", "2794 5075", "3370 4730", "4750 5075")
+  )
+})
+
+test_that("gff2bed handles NCBI-style GFF3 (Parent only, multi-parent, repeated IDs, no strand)", {
+  dir <- withr::local_tempdir()
+  gff <- file.path(dir, "anno.gff3")
+  writeLines(c(
+    "##gff-version 3",
+    # tx1 (+): three exons; the last one is shared with tx2 via two parents
+    "chr1\tt\texon\t101\t200\t.\t+\t.\tParent=tx1",
+    "chr1\tt\texon\t301\t400\t.\t+\t.\tParent=tx1",
+    "chr1\tt\texon\t501\t600\t.\t+\t.\tParent=tx1,tx2",
+    "chr1\tt\texon\t451\t460\t.\t+\t.\tParent=tx2",
+    # the same transcript ID on two contigs (e.g. PAR copies) must not be merged
+    "chr1\tt\texon\t1001\t1100\t.\t-\t.\tParent=tx3",
+    "chr1\tt\texon\t1201\t1300\t.\t-\t.\tParent=tx3",
+    "chrY\tt\texon\t51\t60\t.\t-\t.\tParent=tx3",
+    "chrY\tt\texon\t81\t90\t.\t-\t.\tParent=tx3",
+    # skipped: no strand, and no parent
+    "chr1\tt\texon\t2001\t2100\t.\t.\t.\tParent=tx4",
+    "chr1\tt\texon\t2201\t2300\t.\t.\t.\tParent=tx4",
+    "chr1\tt\texon\t3001\t3100\t.\t+\t.\tID=orphan",
+    # non-exon features are ignored
+    "chr1\tt\tgene\t101\t600\t.\t+\t.\tID=g1"
+  ), gff)
+  out <- file.path(dir, "out.bed")
+  expect_warning(n <- FLAMES:::gff2bed(gff, out), "3 exon\\(s\\)")
+  expect_equal(n, 5)
+  bed <- read_junction_bed(out)
+  expect_setequal(
+    paste(bed$chr, bed$start, bed$end, bed$strand),
+    c("chr1 200 300 +", "chr1 400 500 +", "chr1 460 500 +",
+      "chr1 1100 1200 -", "chrY 60 80 -")
+  )
+})
+
+test_that("is_flames_junction_bed rejects BED files from older FLAMES versions", {
+  old <- file.path(withr::local_tempdir(), "reference.bed")
+  writeLines("chr14\t0\t5170\t.\t0\t+", old)
+  expect_false(FLAMES:::is_flames_junction_bed(old))
+  expect_false(FLAMES:::is_flames_junction_bed(file.path(dirname(old), "missing.bed")))
 })
 
 test_that("plot_flagstat returns a ggplot", {

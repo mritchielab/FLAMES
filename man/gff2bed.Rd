@@ -2,7 +2,7 @@
 % Please edit documentation in R/minimap2_align.R
 \name{gff2bed}
 \alias{gff2bed}
-\title{Convert GFF/GTF to BED file}
+\title{Convert GFF/GTF to an intron BED file for minimap2 --junc-bed}
 \usage{
 gff2bed(gff, bed)
 }
@@ -12,9 +12,19 @@ gff2bed(gff, bed)
 \item{bed}{Path to the output BED file to be written}
 }
 \value{
-invisible, the BED file is written to the specified path
+invisible, the number of introns written
 }
 \description{
-Convert GFF/GTF to BED file
+Writes one BED6 line per unique annotated intron, the equivalent of
+\code{paftools.js gff2bed -j}. minimap2 reads any line with fewer than 12 columns
+as a single intron and takes the strand from column 6 (introns without a
+strand are ignored), so the strand column is required.
+}
+\details{
+Exons are grouped into transcripts by \code{transcript_id}, falling back to
+\code{Parent} (NCBI GFF3 exons often lack \code{transcript_id}). Groups are also split by
+seqname and strand, so a transcript ID that appears on several contigs (e.g.
+PAR or alt copies) is not merged across them. Exons without a transcript or
+a strand are skipped with a warning instead of failing.
 }
 \keyword{internal}
