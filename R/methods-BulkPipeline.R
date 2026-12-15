@@ -739,13 +739,16 @@ setMethod("genome_alignment_raw", "FLAMES.Pipeline", function(pipeline, fastqs, 
     minimap2_args <- base::append(minimap2_args, "--splice-flank=no")
   }
 
-  # replace k8 paftools.js gff2bed gff > bed12 with rtracklayer::export.bed
+  # intron BED for --junc-bed (equivalent of paftools.js gff2bed -j)
   if (pipeline@config$alignment_parameters$use_junctions) {
+    default_bed <- file.path(pipeline@outdir, "reference.bed")
     if (is.na(pipeline@bed)) {
-      pipeline@bed <- file.path(pipeline@outdir, "reference.bed")
+      pipeline@bed <- default_bed
     }
-    if (!file.exists(pipeline@bed)) {
-      message("Creating junction bed file from GFF3 annotation.")
+    # also regenerate the default file if an older FLAMES wrote it (#76)
+    if (!file.exists(pipeline@bed) ||
+        (pipeline@bed == default_bed && !is_flames_junction_bed(pipeline@bed))) {
+      message("Creating junction BED file from annotation.")
       gff2bed(gff = pipeline@annotation, bed = pipeline@bed)
     }
     minimap2_args <- base::append(

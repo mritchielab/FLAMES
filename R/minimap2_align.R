@@ -1,15 +1,73 @@
-#' Convert GFF/GTF to BED file
+#' Convert GFF/GTF to an intron BED file for minimap2 --junc-bed
+#'
+#' Writes one BED6 line per unique annotated intron, similar to
+#' \code{paftools.js gff2bed -j}.
+#' Exons are grouped into transcripts by \code{transcript_id}, falling back to
+#' \code{Parent} (NCBI GFF3 could lack \code{transcript_id}). 
+#' Transcript ID that appears on multiple contigs is not merged across them. 
 #'
 #' @param gff Path to the GFF/GTF file
 #' @param bed Path to the output BED file to be written
 #'
-#' @return invisible, the BED file is written to the specified path
-#' @importFrom rtracklayer import export.bed
+#' @return invisible, the number of introns written
+#' @importFrom rtracklayer import
 #' @keywords internal
 gff2bed <- function(gff, bed) {
-  gff <- rtracklayer::import(gff)
-  gff$score <- as.numeric(rep(0, length(gff)))
-  return(invisible(rtracklayer::export.bed(gff, bed)))
+  gr <- rtracklayer::import(gff)
+  ex <- gr[gr$type == "exon"]
+  mc <- S4Vectors::mcols(ex)
+
+  tx <- if ("transcript_id" %in% names(mc)) as.character(mc$transcript_id) else rep(NA_character_, length(ex))
+  idx <- seq_along(ex)
+  no_tx <- is.na(tx) | tx == ""
+  if ("Parent" %in% names(mc) && any(no_tx)) {
+    # GFF3: an exon may have several parents; give it one entry per parent
+    parents <- methods::as(mc$Parent, "CharacterList")[no_tx]
+    n_par <- S4Vectors::elementNROWS(parents)
+    idx <- c(idx[!no_tx], rep(which(no_tx), n_par))
+    tx <- c(tx[!no_tx], BiocGenerics::unlist(parents, use.names = FALSE))
+  }
+  ok <- !is.na(tx) & tx != "" & as.character(BiocGenerics::strand(ex)[idx]) != "*"
+  n_skipped <- length(setdiff(seq_along(ex), idx[ok]))
+  if (n_skipped > 0) {
+    warning(sprintf(
+      "%d exon(s) without a transcript ID or strand were skipped when writing the junction BED file.",
+      n_skipped
+    ))
+  }
+  ex <- ex[idx[ok]]
+  tx <- tx[ok]
+  S4Vectors::mcols(ex) <- NULL
+
+  key <- paste(GenomicRanges::seqnames(ex), BiocGenerics::strand(ex), tx, sep = "\r")
+  # explicit namespaces: base split()/unlist() silently fall back to slow list code
+  grl <- S4Vectors::split(ex, key)
+  introns <- GenomicRanges::psetdiff(BiocGenerics::unlist(range(grl), use.names = FALSE), grl)
+  introns <- BiocGenerics::sort(BiocGenerics::unique(BiocGenerics::unlist(introns, use.names = FALSE)))
+
+  writeLines("# FLAMES gff2bed: introns (BED6) for minimap2 --junc-bed", bed)
+  if (length(introns) > 0) {
+    utils::write.table(
+      data.frame(
+        as.character(GenomicRanges::seqnames(introns)),
+        GenomicRanges::start(introns) - 1L,
+        GenomicRanges::end(introns),
+        ".", 0L,
+        as.character(BiocGenerics::strand(introns))
+      ),
+      bed, sep = "\t", quote = FALSE, row.names = FALSE, col.names = FALSE, append = TRUE
+    )
+  }
+  invisible(length(introns))
+}
+
+# TRUE if `bed` was written by the current gff2bed() (older versions wrote one
+# 6-column line per GTF feature, which minimap2 misreads as introns)
+is_flames_junction_bed <- function(bed) {
+  file.exists(bed) && identical(
+    readLines(bed, n = 1L, warn = FALSE),
+    "# FLAMES gff2bed: introns (BED6) for minimap2 --junc-bed"
+  )
 }
 
 check_status_code <- function(status_code, command, command_name = "Process") {
