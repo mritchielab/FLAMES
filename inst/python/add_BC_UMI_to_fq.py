@@ -21,27 +21,33 @@ def _open(path, mode):
 
 def add_bc_ub_tags(input_fastq, output_fastq):
     with _open(input_fastq, "rt") as infile, _open(output_fastq, "wt") as outfile:
-        for n, header in enumerate(infile):
+        for n, header in enumerate(infile, start=1):
+            line = 4 * (n - 1) + 1  # line number of the record's header
             # Read the remaining three lines of the record.
             try:
-                seq, _plus, qual = next(infile), next(infile), next(infile)
+                seq, plus, qual = next(infile), next(infile), next(infile)
             except StopIteration:
-                sys.exit(f"Truncated FASTQ record starting at line {n + 1}")
+                sys.exit(f"Truncated FASTQ record {n} starting at line {line}")
+            if not header.startswith("@") or not plus.startswith("+"):
+                sys.exit(f"Record {n} (line {line}) is not a valid FASTQ record "
+                         "(expected '@' header and '+' separator lines)")
 
             # Drop any existing comment, keep only the read ID itself.
-            read_id = header[1:].rstrip("\n").split(None, 1)[0]
+            fields = header[1:].split(None, 1)
+            read_id = fields[0] if fields else ""
 
             # Extract barcode and umi from the read_id (@CB_UB#readID).
             bc_ub, sep, _rest = read_id.partition("#")
             barcode, bc_sep, umi = bc_ub.partition("_")
-            if not sep or not bc_sep or not umi:
+            if not sep or not bc_sep or not barcode or not umi:
                 sys.exit(
-                    f"Read {read_id!r} (record {n // 4}) is not in the "
+                    f"Read {read_id!r} (record {n}, line {line}) is not in the "
                     "expected @CB_UB#readID format"
                 )
 
-            # Write the modified FASTQ record; quality line is preserved verbatim.
-            outfile.write(f"@{read_id}\tCB:Z:{barcode}\tUB:Z:{umi}\n{seq}+\n{qual}")
+            # Write the modified FASTQ record
+            outfile.write(f"@{read_id}\tCB:Z:{barcode}\tUB:Z:{umi}\n"
+                          f"{seq.rstrip()}\n+\n{qual.rstrip()}\n")
 
 
 # Command-line arguments
